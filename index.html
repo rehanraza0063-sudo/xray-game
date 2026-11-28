@@ -1,0 +1,295 @@
+<!doctype html>
+<meta charset="utf-8">
+<html lang="en">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{margin:0}</style>
+<title>X-Ray Visit</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&family=Nunito+Sans:wght@400;600;800&display=swap">
+<style>
+/* Layout: top bar with steps, then scene beside instructions; stacks on phones. Single dark radiology-room look. */
+:root{color-scheme:dark;--bg:#0b1a22;--panel:#122833;--line:#27485a;--ink:#e8f4f7;--mute:#98b6c2;--glow:#7fe3f0;--warn:#ffd23f;--ok:#6ee7a0;--bad:#ff8a7a;
+--head:'Chakra Petch',system-ui,sans-serif;--body:'Nunito Sans',system-ui,sans-serif}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 var(--body)}
+*{box-sizing:border-box}
+.wrap{max-width:960px;margin:0 auto;padding-block:16px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+header{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between}
+h1,h2,h3{font-family:var(--head);margin:0;text-wrap:balance;line-height:1.2}
+h1{font-size:1.5rem;color:var(--warn)}h2{font-size:1.35rem}
+.tools{display:flex;gap:8px;flex-wrap:wrap}
+button{font:600 .95rem var(--body);color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:9px 14px;cursor:pointer}
+button:hover{border-color:var(--glow)}button:focus-visible{outline:3px solid var(--glow);outline-offset:2px}
+button.go{background:var(--warn);border-color:var(--warn);color:#17220a;font-weight:800}
+button:disabled{opacity:.4;cursor:default}
+button[aria-pressed=true]{border-color:var(--glow);background:#1b4252}
+#steps{display:grid;grid-template-columns:repeat(6,1fr);gap:4px;margin:14px 0;padding:0;list-style:none;font:500 .75rem var(--head);color:var(--mute)}
+#steps li{border-top:4px solid var(--line);padding-top:4px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#steps li.done{border-color:var(--ok)}#steps li.now{border-color:var(--warn);color:var(--ink)}
+main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start}
+main>*{min-width:0}
+@media(max-width:700px){main{grid-template-columns:minmax(0,1fr)}}
+.stage{position:relative;background:#061016;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+canvas{display:block;width:100%;height:auto;touch-action:none}
+.panel{display:flex;flex-direction:column;gap:12px}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}
+#caption{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-top:16px;display:flex;gap:12px;align-items:center}
+#caption p{margin:0;flex:1;min-width:0}
+#caption b{font-family:var(--head);color:var(--glow)}
+.msg{min-height:1.5em;margin:0;font-weight:800}
+.note{color:var(--mute);font-size:.9rem;margin:0}
+meter,progress{width:100%;height:16px}
+.pad{display:grid;grid-template-columns:repeat(3,52px);gap:6px;justify-content:center}
+.pad button{height:44px;padding:0}
+</style>
+<div class="wrap">
+<header>
+  <h1>☢ X-Ray Visit</h1>
+  <div class="tools">
+    <button id="musicBtn" aria-pressed="true">Music: on</button>
+    <button id="voiceBtn" aria-pressed="true">Voice: on</button>
+  </div>
+</header>
+<ol id="steps"></ol>
+<main>
+  <div class="stage"><canvas id="cv" width="400" height="500" aria-label="Game scene"></canvas></div>
+  <section class="panel" id="panel"></section>
+</main>
+<div id="caption"><p><b>Guide:</b> <span id="capText">Press Start to hear the guide.</span></p><button id="replay">Repeat</button></div>
+</div>
+<script>
+const $=s=>document.querySelector(s), cv=$('#cv'), g=cv.getContext('2d'), panel=$('#panel');
+const STEPS=['Reception','Prepare','Position','Scan','Report','Uses'];
+const CASES={
+ chest:{name:'Chest',story:'You have had a cough and fever for five days.',dose:'about 0.02 mSv for one front view, similar to a few days of natural background radiation',
+  breath:'Take a deep breath in and hold it.',spot:[133,330,42],
+  finding:'The cloudy white patch low in one lung can be a sign of infection, such as pneumonia. Healthy lungs are full of air and look dark.',
+  items:[['Metal necklace',1],['Coin in shirt pocket',1],['Metal shirt buttons',1],['Cotton T-shirt',0],['Paper token',0],['Cloth mask',0]]},
+ hand:{name:'Hand',story:'You fell from your bicycle and your hand is swollen.',dose:'less than 0.01 mSv, a very small amount',
+  breath:'Keep your hand completely still.',spot:[272,300,30],
+  finding:'The dark line across the bone below the little finger is a fracture. A doctor may treat it with a splint or cast.',
+  items:[['Finger ring',1],['Wrist watch',1],['Metal bracelet',1],['Cotton sleeve',0],['Paper token',0],['Cotton wrist thread',0]]},
+ knee:{name:'Knee',story:'You twisted your leg while playing football and cannot walk well.',dose:'less than 0.01 mSv, a very small amount',
+  breath:'Keep your leg completely still.',spot:[196,355,38],
+  finding:'The jagged dark line in the shin bone, the tibia, is a fracture. The doctor will decide how to support it while it heals.',
+  items:[['Keys in pocket',1],['Coins in pocket',1],['Belt buckle',1],['Cotton shorts',0],['Paper token',0],['Cloth socks',0]]}
+};
+let part='chest', step=0, score=0, removed=new Set(), off={x:70,y:-55}, blur=0, token=0;
+
+/* ---------- audio: generated music + speech ---------- */
+let ac, musicGain, musicOn=true, voiceOn=true, timer, bar=0, lastLine='';
+function note(f,t,d,v,type){const o=ac.createOscillator(),a=ac.createGain();o.type=type;o.frequency.value=f;
+ a.gain.setValueAtTime(0,t);a.gain.linearRampToValueAtTime(v,t+Math.min(.6,d/3));a.gain.exponentialRampToValueAtTime(.001,t+d);
+ o.connect(a);a.connect(musicGain);o.start(t);o.stop(t+d+.05)}
+function playBar(){const chords=[[261.6,329.6,392],[220,261.6,329.6],[174.6,220,261.6],[196,246.9,293.7]],c=chords[bar++%4],t=ac.currentTime+.05;
+ c.forEach(f=>note(f,t,3.9,.07,'sine'));note(c[0]/2,t,3.9,.1,'triangle');
+ [0,1,2,1,2,0,1,2].forEach((i,k)=>note(c[i]*2,t+k*.5,.7,.035,'triangle'))}
+function startMusic(){try{if(!ac){ac=new (window.AudioContext||window.webkitAudioContext)();musicGain=ac.createGain();musicGain.connect(ac.destination)}
+ ac.resume();musicGain.gain.value=musicOn?.8:0;if(!timer){playBar();timer=setInterval(()=>{if(ac.state==='running')playBar()},4000)}}catch(e){}}
+function duck(d){if(musicGain)musicGain.gain.setTargetAtTime(musicOn?(d?.25:.8):0,ac.currentTime,.15)}
+function beep(f,d){if(!ac)return;const o=ac.createOscillator(),a=ac.createGain();o.frequency.value=f;a.gain.value=.12;o.connect(a);a.connect(ac.destination);o.start();o.stop(ac.currentTime+d)}
+const synth=window.speechSynthesis;
+function say(text){lastLine=text;$('#capText').textContent=text;if(!synth)return;synth.cancel();duck(false);if(!voiceOn)return;
+ const parts=text.match(/[^.!?]+[.!?]*/g)||[text];
+ parts.forEach((p,i)=>{const u=new SpeechSynthesisUtterance(p.trim());u.lang='en-IN';u.rate=.95;
+  const v=synth.getVoices().find(v=>v.lang.replace('_','-')==='en-IN')||synth.getVoices().find(v=>v.lang.startsWith('en'));if(v)u.voice=v;
+  if(!i)u.onstart=()=>duck(true);if(i===parts.length-1)u.onend=()=>duck(false);synth.speak(u)})}
+$('#musicBtn').onclick=e=>{musicOn=!musicOn;e.target.textContent='Music: '+(musicOn?'on':'off');e.target.setAttribute('aria-pressed',musicOn);startMusic();duck(false)};
+$('#voiceBtn').onclick=e=>{voiceOn=!voiceOn;e.target.textContent='Voice: '+(voiceOn?'on':'off');e.target.setAttribute('aria-pressed',voiceOn);if(!voiceOn){synth&&synth.cancel();duck(false)}else say(lastLine||$('#capText').textContent)};
+$('#replay').onclick=()=>say(lastLine||$('#capText').textContent);
+if(!synth){$('#voiceBtn').textContent='Voice: not supported';$('#voiceBtn').disabled=true}
+
+/* ---------- drawing ---------- */
+function line(pts,w,col){g.strokeStyle=col;g.lineWidth=w;g.lineCap='round';g.lineJoin='round';g.beginPath();pts.forEach((p,i)=>i?g.lineTo(...p):g.moveTo(...p));g.stroke()}
+function oval(x,y,rx,ry,col,rot=0){g.fillStyle=col;g.beginPath();g.ellipse(x,y,rx,ry,rot,0,7);g.fill()}
+function text(t,x,y,col='#98b6c2',size=15,align='center'){g.fillStyle=col;g.font=`700 ${size}px 'Chakra Petch',sans-serif`;g.textAlign=align;g.fillText(t,x,y)}
+/* smooth closed outline through points */
+function shape(p){const n=p.length,P=new Path2D(),m=(a,b)=>[(a[0]+b[0])/2,(a[1]+b[1])/2];P.moveTo(...m(p[n-1],p[0]));p.forEach((q,i)=>P.quadraticCurveTo(...q,...m(q,p[(i+1)%n])));P.closePath();return P}
+function grad(x0,y0,x1,y1,...c){const a=g.createLinearGradient(x0,y0,x1,y1);c.forEach((v,i)=>a.addColorStop(i/(c.length-1),v));return a}
+function fill(p,col){g.fillStyle=col;g.fill(p)}
+function box(x,y,w,h,r,col){g.fillStyle=col;g.beginPath();g.roundRect(x,y,w,h,r);g.fill()}
+function glow(x,y,r,col){const a=g.createRadialGradient(x,y,0,x,y,r);a.addColorStop(0,col);a.addColorStop(1,col.replace(/[\d.]+\)$/,'0)'));oval(x,y,r,r,a)}
+/* a bone: soft body, bright dense edge (cortex), clipped to its own outline */
+function bone(p,a=.42,edge=.8){const P=shape(p);fill(P,`rgba(200,225,235,${a})`);g.save();g.clip(P);g.shadowColor=`rgba(245,252,255,${edge})`;g.shadowBlur=7;g.strokeStyle=`rgba(240,250,255,${edge})`;g.lineWidth=3.5;g.stroke(P);g.restore()}
+/* long bone between two points with flared ends */
+function shaft(a,b,w0,w1,al,ed){const dx=b[0]-a[0],dy=b[1]-a[1],L=Math.hypot(dx,dy),ux=dx/L,uy=dy/L,P=(t,s)=>[a[0]+ux*L*t-uy*s,a[1]+uy*L*t+ux*s],m=Math.min(w0,w1)*.55;
+ bone([P(0,0),P(.02,w0),P(.13,w0*.95),P(.32,m),P(.5,m*.93),P(.7,m),P(.88,w1*.95),P(.99,w1),P(1,0),P(.99,-w1),P(.88,-w1*.95),P(.7,-m),P(.5,-m*.93),P(.32,-m),P(.13,-w0*.95),P(.02,-w0)],al,ed)}
+const GRAIN=(()=>{const c=document.createElement('canvas');c.width=400;c.height=500;const x=c.getContext('2d'),d=x.createImageData(400,500);for(let i=0;i<d.data.length;i+=4){const v=Math.random()*255;d.data.set([v,v,v,20],i)}x.putImageData(d,0,0);return c})();
+
+const FINGERS=[[[150,372],[100,296],[68,250],[48,214]],[[176,345],[148,236],[136,166],[128,112]],[[200,338],[199,218],[199,143],[199,80]],[[224,344],[246,230],[255,165],[262,110]],[[245,362],[286,266],[304,214],[318,170]]];
+const HAND=[[158,520],[160,430],[146,385],[112,340],[78,290],[48,250],[30,214],[34,198],[50,196],[68,220],[92,258],[130,300],[142,296],[130,220],[112,150],[110,104],[126,92],[142,104],[154,170],[170,245],[176,250],[180,160],[182,76],[198,60],[216,76],[218,160],[222,250],[227,248],[240,170],[246,105],[262,90],[278,104],[274,170],[262,255],[272,262],[292,205],[308,162],[323,155],[335,168],[326,220],[304,285],[280,350],[250,420],[246,520]];
+const LEG=[[116,-30],[284,-30],[272,90],[262,170],[268,230],[258,275],[278,340],[268,420],[246,530],[165,530],[148,420],[122,340],[142,275],[132,230],[138,170],[128,90]];
+const TORSO=[[168,60],[232,60],[234,105],[262,122],[325,138],[362,175],[372,260],[352,330],[340,530],[60,530],[48,330],[28,260],[38,175],[75,138],[138,122],[166,105]];
+const OUT=()=>part==='hand'?HAND:part==='knee'?LEG:TORSO;
+
+/* skin view for the positioning screen */
+function body(){
+ g.save();g.shadowColor='rgba(0,0,0,.45)';g.shadowBlur=24;g.shadowOffsetY=10;
+ if(part==='chest'){const head=new Path2D();head.ellipse(200,42,44,56,0,0,7);fill(head,grad(156,0,244,0,'#b9805c','#e9b790','#b9805c'))}
+ const P=shape(OUT());fill(P,grad(40,0,360,0,'#b57a56','#e8b58c','#f2c7a1','#dca57d','#ad7250'));g.restore();
+ g.save();g.clip(P);g.shadowColor='rgba(120,60,35,.55)';g.shadowBlur=22;g.strokeStyle='rgba(120,60,35,.5)';g.lineWidth=5;g.stroke(P);g.restore();
+ const crease='rgba(140,80,52,.38)';
+ const curve=(a,c,b,w=2.5)=>{g.strokeStyle=crease;g.lineWidth=w;g.lineCap='round';g.beginPath();g.moveTo(...a);g.quadraticCurveTo(...c,...b);g.stroke()};
+ if(part==='hand'){FINGERS.forEach((f,i)=>{const t=f[3],p=f[2],an=Math.atan2(t[1]-p[1],t[0]-p[0]);oval(t[0],t[1]+(i?2:0),13,8,'rgba(255,222,210,.85)',an);
+   for(const j of i?[1,2]:[2]){const q=f[j],r=Math.atan2(t[1]-q[1],t[0]-q[0])+1.57,x=Math.cos(r)*11,y=Math.sin(r)*11;curve([q[0]-x,q[1]-y],[q[0],q[1]+4],[q[0]+x,q[1]+y])}});
+  curve([150,300],[200,330],[262,288]);curve([145,330],[200,345],[250,330]);curve([150,300],[185,360],[175,420]);curve([165,455],[205,466],[244,452])}
+ if(part==='knee'){glow(200,215,62,'rgba(255,225,200,.45)');curve([158,205],[148,245],[170,278],4);curve([242,205],[252,245],[230,278],4);curve([172,286],[200,298],[228,286]);curve([200,320],[194,400],[202,500],5)}
+ if(part==='chest'){const gown=shape([[158,112],[200,150],[242,112],[325,140],[364,180],[376,250],[330,268],[345,530],[55,530],[70,268],[24,250],[36,180],[75,140]]);fill(gown,grad(30,0,370,0,'#2f7f93','#6cc0d0','#7fcddb','#57aabd','#2b7488'));
+  curve([200,150],[196,300],[202,500],3);curve([84,200],[100,260],[78,330],4);curve([316,200],[300,260],[322,330],4);
+  oval(200,34,46,40,'#2b1c17');oval(200,58,38,38,'#e9b790');oval(185,56,4,4,'#2b1c17');oval(215,56,4,4,'#2b1c17');curve([188,76],[200,84],[212,76],3)}
+}
+
+/* the X-ray film */
+function bones(){
+ if(part==='hand'){
+  shaft([182,545],[176,410],26,34,.35);shaft([232,545],[236,415],14,19,.35);
+  [[165,392,17,15],[190,386,16,19],[215,390,17,16],[237,398,11,12],[153,372,14,14],[175,364,13,13],[200,361,17,18],[228,369,15,16]].forEach(([x,y,rx,ry],i)=>
+   bone([[x-rx,y-ry*.4],[x-rx*.4,y-ry],[x+rx*.7,y-ry*.8],[x+rx,y],[x+rx*.6,y+ry*.8],[x-rx*.5,y+ry],[x-rx*.9,y+ry*.4]],.3,.6));
+  FINGERS.forEach((f,i)=>{for(let s=0;s<3;s++){const a=f[s],b=f[s+1],P=t=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t],w=[12,10,8][s]-(i===4?1:0);shaft(P(s?.05:.1),P(.95),w,w*.75,.4,.75)}});
+  line([[257,293],[267,297],[271,303],[283,307]],3.5,'#0b161c')}
+ if(part==='knee'){
+  bone([[172,-30],[228,-30],[224,90],[232,150],[262,185],[266,222],[246,240],[216,236],[200,220],[184,236],[154,240],[134,222],[138,185],[168,150],[176,90]]);
+  bone([[200,166],[223,180],[220,214],[200,228],[180,214],[177,180]],.2,.45);
+  bone([[134,262],[160,251],[190,256],[200,246],[210,256],[240,251],[266,262],[260,282],[234,310],[222,380],[220,530],[180,530],[178,380],[166,310],[140,282]]);
+  bone([[252,284],[266,276],[277,290],[268,308],[270,420],[272,530],[256,530],[256,420],[254,312],[247,298]],.34);
+  line([[177,342],[188,351],[194,347],[203,361],[212,362],[222,374]],3.5,'#0b161c')}
+ if(part==='chest'){
+  for(const s of[-1,1]){const X=v=>200+s*v;fill(shape([[X(18),135],[X(55),150],[X(108),230],[X(132),360],[X(124),430],[X(70),405],[X(22),420],[X(14),300]]),'rgba(0,5,9,.78)');
+   for(let i=0;i<14;i++){g.strokeStyle='rgba(180,210,222,.07)';g.lineWidth=2;g.beginPath();g.moveTo(X(22),285);g.quadraticCurveTo(X(55),170+i*17,X(100+i%3*8),160+i*19);g.stroke()}
+   /* ribs: bright posterior arc, faint front arc */
+   for(let i=0;i<9;i++){const y=140+i*32,w=62+Math.min(i,4)*14;
+    const R=(w0,col)=>{g.strokeStyle=col;g.lineWidth=w0;g.lineCap='round';g.beginPath();g.moveTo(X(17),y+4);g.bezierCurveTo(X(w*.7),y-24,X(w+18),y+4,X(w+12),y+42);g.stroke()};
+    R(11,'rgba(215,236,244,.17)');R(5,'rgba(225,242,250,.2)');
+    if(i<7){g.strokeStyle='rgba(215,236,244,.11)';g.lineWidth=9;g.beginPath();g.moveTo(X(w+12),y+42);g.quadraticCurveTo(X(w*.7),y+66,X(32),y+78);g.stroke()}}
+   bone([[X(10),134],[X(40),143],[X(80),130],[X(128),122],[X(132),134],[X(84),142],[X(40),157],[X(10),150]],.32,.6);
+   bone([[X(116),142],[X(150),150],[X(168),185],[X(140),230],[X(126),180]],.1,.2)}
+  for(let y=60;y<500;y+=24){const w=y<130?13:17;bone([[200-w,y],[200,y+3],[200+w,y],[200+w-2,y+19],[200,y+16],[200-w+2,y+19]],.25,.4);oval(200-w*.55,y+9,3,5,'rgba(235,248,255,.3)');oval(200+w*.55,y+9,3,5,'rgba(235,248,255,.3)')}
+  g.filter=`blur(${3+blur}px)`;fill(shape([[182,245],[210,235],[232,270],[285,345],[290,395],[250,418],[196,405],[168,385],[170,320]]),'rgba(200,222,232,.5)');
+  fill(shape([[40,455],[90,408],[150,398],[200,420],[250,418],[320,430],[360,470],[360,530],[40,530]]),'rgba(195,218,228,.58)');
+  g.filter=`blur(${1+blur}px)`;glow(133,330,36,'rgba(235,248,252,.8)');[[118,318,17],[148,340,20],[126,350,15],[143,315,12]].forEach(([x,y,r])=>glow(x,y,r,'rgba(240,250,255,.55)'))}
+}
+const METAL={chest:[[200,125,'chain'],[262,230,'coin'],[200,260,'dots']],hand:[[198,255,'ring'],[203,450,'watch'],[200,475,'chain']],knee:[[130,70,'key'],[270,60,'coin'],[200,25,'buckle']]};
+function artifacts(){part&&CASES[part].items.forEach((it,i)=>{if(!it[1]||removed.has(i))return;const [x,y,k]=METAL[part][i];g.strokeStyle=g.fillStyle='#fff';g.lineWidth=5;g.beginPath();
+ if(k==='chain'){g.arc(x,y,40,.15,3);g.stroke()}else if(k==='coin'){g.arc(x,y,15,0,7);g.fill()}else if(k==='ring'){g.ellipse(x,y,17,7,0,0,7);g.stroke()}
+ else if(k==='dots'){[0,1,2,3].forEach(n=>oval(x,y+n*30,6,6,'#fff'))}else if(k==='watch'){g.arc(x,y,24,0,7);g.fill();g.fillRect(155,y-6,95,12)}
+ else if(k==='buckle'){g.strokeRect(x-28,y-16,56,32)}else{g.arc(x,y,10,0,7);g.stroke();line([[x+10,y],[x+40,y],[x+40,y+10]],5,'#fff')}})}
+function film(mark){g.filter='none';g.fillStyle='#02070b';g.fillRect(0,0,400,500);g.save();g.translate(off.x*.8,off.y*.8);
+ const layer=()=>{const P=shape(OUT());g.filter=`blur(${2+blur}px)`;fill(P,grad(40,0,360,0,'#10222c','#263f4c','#2c4755','#263f4c','#10222c'));g.filter=`blur(${.7+blur}px)`;bones();artifacts()};
+ layer();if(blur>1){g.globalAlpha=.35;g.translate(14,6);layer();g.globalAlpha=1}
+ g.restore();g.filter='none';
+ const v=g.createRadialGradient(200,250,150,200,250,340);v.addColorStop(0,'rgba(0,0,0,0)');v.addColorStop(1,'rgba(0,0,0,.65)');g.fillStyle=v;g.fillRect(0,0,400,500);g.drawImage(GRAIN,0,0);
+ if(mark){const s=CASES[part].spot;g.strokeStyle='#ffd23f';g.lineWidth=3;g.beginPath();g.arc(s[0]+off.x*.8,s[1]+off.y*.8,s[2],0,7);g.stroke()}
+ text('SIMULATED IMAGE',12,22,'#7fe3f0',13,'left');text(CASES[part].name.toUpperCase(),388,22,'#7fe3f0',13,'right');text('R',24,60,'#e8f4f7',22)}
+function room(label){g.filter='none';
+ g.fillStyle=grad(0,0,0,390,'#1c4452','#4b7d88');g.fillRect(0,0,400,390);
+ g.fillStyle=grad(0,390,0,500,'#9db4b8','#5d767d');g.fillRect(0,390,400,110);
+ g.strokeStyle='rgba(255,255,255,.18)';g.lineWidth=1;for(let i=-6;i<=6;i++){g.beginPath();g.moveTo(200+i*34,390);g.lineTo(200+i*75,500);g.stroke()}
+ [408,434,468].forEach(y=>line([[0,y],[400,y]],1,'rgba(255,255,255,.18)'));g.fillStyle='#2b525e';g.fillRect(0,384,400,8);
+ /* ceiling rail, arm and tube */
+ box(10,14,200,12,6,'#cfdde0');box(62,20,20,92,4,grad(62,0,82,0,'#8ea5ac','#eef6f7','#8ea5ac'));
+ g.save();g.shadowColor='rgba(0,0,0,.35)';g.shadowBlur=14;g.shadowOffsetY=8;box(40,105,100,66,20,grad(0,105,0,171,'#ffffff','#b9ccd1'));box(138,116,24,44,5,'#40626d');g.restore();
+ oval(66,138,12,12,'#2f4c56');oval(66,138,5,5,'#7fe3f0');
+ fill(shape([[162,122],[162,154],[332,262],[332,126]]),grad(162,0,332,0,'rgba(255,230,130,.38)','rgba(255,230,130,.04)'));
+ /* detector stand */
+ box(346,100,16,300,6,grad(346,0,362,0,'#9fb4ba','#eef6f7'));box(310,386,70,14,6,'#cfdde0');box(318,130,30,160,8,grad(318,0,348,0,'#ffffff','#a9bec4'));box(321,142,6,136,3,'#40626d');
+ /* patient, seen from the side */
+ oval(262,430,58,9,'rgba(0,0,0,.22)');
+ box(246,305,19,115,9,'#2c4d63');box(268,305,19,115,9,'#365f7a');box(228,412,40,15,7,'#17272f');box(252,414,40,15,7,'#1f333d');
+ box(253,166,22,28,8,'#c98f68');fill(shape([[238,188],[262,180],[290,192],[298,250],[292,325],[240,325],[234,250]]),grad(234,0,298,0,'#7fd0dc','#3f94a8'));
+ line([[262,205],[252,255],[290,280]],18,'#dca57d');line([[262,205],[255,240]],22,'#63bbca');
+ oval(264,146,29,32,'#e9b790');fill(shape([[236,150],[234,118],[260,106],[290,114],[298,148],[290,178],[280,150],[268,128],[248,130]]),'#2b1c17');oval(247,147,3,4,'#2b1c17');line([[245,164],[255,166]],2.5,'#9c5f45');
+ /* wall sign and monitor */
+ box(228,22,126,60,10,'#ffd23f');text('X-RAY ROOM',291,47,'#17220a',15);text('☢',291,72,'#17220a',20);
+ box(22,230,112,80,8,'#0d1d25');box(29,237,98,66,4,'#123a48');line([[34,272],[56,272],[64,252],[74,290],[84,272],[122,272]],2,'#6ee7a0');box(72,310,12,76,3,'#8ea5ac');box(48,380,60,8,4,'#cfdde0');
+ box(40,440,320,38,19,'rgba(11,26,34,.82)');text(label,200,465,'#e8f4f7',17)}
+function positionView(){g.filter='none';const bg=g.createRadialGradient(200,250,40,200,250,330);bg.addColorStop(0,'#2d5666');bg.addColorStop(1,'#102831');g.fillStyle=bg;g.fillRect(0,0,400,500);
+ box(30,40,340,420,18,grad(30,40,370,460,'#d6e4e8','#8fa9b1'));box(42,52,316,396,10,grad(42,52,358,448,'#24404c','#142a34'));
+ g.save();g.beginPath();g.rect(0,0,400,500);g.clip();g.translate(off.x,off.y);body();g.restore();
+ const ok=aligned(),c=ok?'#6ee7a0':'#ffd23f';g.setLineDash([9,7]);g.strokeStyle=c;g.lineWidth=2.5;g.strokeRect(50,60,300,380);g.setLineDash([]);
+ line([[200,215],[200,285]],2.5,c);line([[165,250],[235,250]],2.5,c);
+ g.beginPath();g.arc(200+off.x,250+off.y,12,0,7);g.strokeStyle='#fff';g.lineWidth=3;g.stroke();
+ box(45,7,310,28,14,'rgba(5,16,22,.9)');text(ok?'Centred':'Move the white circle onto the cross',200,26,c,14)}
+const aligned=()=>Math.hypot(off.x,off.y)<=12;
+
+/* ---------- screens ---------- */
+function setStep(n){step=n;token++;$('#steps').innerHTML=STEPS.map((s,i)=>`<li class="${i<n?'done':i===n?'now':''}">${i+1}. ${s}</li>`).join('')}
+function html(h){panel.innerHTML=h}
+function reception(){setStep(0);score=0;removed=new Set();blur=0;off={x:70,y:-55};room('Welcome, patient!');
+ html(`<h2>Why are you here today?</h2><p>You are the patient. Choose your problem, then start your visit.</p>
+ <div class="grid">${Object.entries(CASES).map(([k,c])=>`<button data-k="${k}" aria-pressed="${k===part}">${c.name} X-ray</button>`).join('')}</div>
+ <p id="story">${CASES[part].story}</p><div class="row"><button class="go" id="next">Start visit</button></div>
+ <p class="note">Turn your volume up. This is a learning game, not medical advice.</p>`);
+ panel.querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>{startMusic();part=b.dataset.k;panel.querySelectorAll('[data-k]').forEach(x=>x.setAttribute('aria-pressed',x===b));$('#story').textContent=CASES[part].story;say(CASES[part].story+' The doctor has asked for a '+CASES[part].name+' X-ray.')});
+ $('#next').onclick=()=>{startMusic();prepare()}}
+function prepare(){setStep(1);room('Changing area');const c=CASES[part];
+ html(`<h2>Remove anything metal</h2><p>Tap each item you should take off before the scan.</p>
+ <div class="grid">${c.items.map((it,i)=>`<button data-i="${i}" aria-pressed="false">${it[0]}</button>`).join('')}</div>
+ <p>Radiographer asks: could you be pregnant?</p>
+ <div class="row"><button data-a="n">No, or not applicable</button><button data-a="y">Yes or not sure</button></div>
+ <p class="msg" id="msg" role="status"></p><div class="row"><button class="go" id="next" disabled>Go to the machine</button></div>`);
+ say('Welcome. I am your guide. X-rays pass through soft tissue easily, but metal blocks them and shows up bright white, which can hide your body. Please remove all metal items, and answer the safety question.');
+ panel.querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>{const i=+b.dataset.i;removed.has(i)?removed.delete(i):removed.add(i);b.setAttribute('aria-pressed',removed.has(i));b.textContent=c.items[i][0]+(removed.has(i)?' ✓ removed':'')});
+ panel.querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>{panel.querySelectorAll('[data-a]').forEach(x=>x.setAttribute('aria-pressed',x===b));$('#next').disabled=false;
+  const m=b.dataset.a==='y'?'Thank you for telling us. The team checks this first and may delay or change the test. In this game, the doctor has checked and approved it.':'Thank you. Always speak up if this changes.';$('#msg').textContent=m;say(m)});
+ $('#next').onclick=()=>{score+=c.items.reduce((s,it,i)=>s+((!!it[1])===removed.has(i)?5:0),0);position()}}
+function position(){setStep(2);positionView();
+ html(`<h2>Get into position</h2><p>Line up your ${CASES[part].name.toLowerCase()} with the centre of the detector. Drag the picture, or use the arrows.</p>
+ <div class="pad"><span></span><button data-d="0,-10" aria-label="Move up">▲</button><span></span><button data-d="-10,0" aria-label="Move left">◀</button><button data-d="0,10" aria-label="Move down">▼</button><button data-d="10,0" aria-label="Move right">▶</button></div>
+ <div class="row"><button class="go" id="next" disabled>I am ready</button></div>`);
+ say('Good. Now stand or place your body part against the detector. The detector records the X-rays that pass through you. Correct position means a clear picture and no need to repeat it.');
+ panel.querySelectorAll('[data-d]').forEach(b=>b.onclick=()=>{const [x,y]=b.dataset.d.split(',').map(Number);move(x,y)});
+ $('#next').onclick=()=>{score+=20;expose()}}
+function move(x,y){off.x=Math.max(-120,Math.min(120,off.x+x));off.y=Math.max(-120,Math.min(120,off.y+y));positionView();$('#next').disabled=!aligned()}
+let drag=null;
+function pt(e){const r=cv.getBoundingClientRect();return[(e.clientX-r.left)*400/r.width,(e.clientY-r.top)*500/r.height]}
+cv.onpointerdown=e=>{if(step===2){drag=pt(e);cv.setPointerCapture(e.pointerId)}else if(step===4)guess(pt(e))};
+cv.onpointermove=e=>{if(drag&&step===2){const p=pt(e);move(p[0]-drag[0],p[1]-drag[1]);drag=p}};
+cv.onpointerup=cv.onpointercancel=()=>drag=null;
+function expose(){setStep(3);room('Radiographer is behind the screen');const c=CASES[part];
+ html(`<h2>${c.breath}</h2><p>Press and <b>hold</b> the button until the bar is full. Letting go early means you moved, and the picture blurs.</p>
+ <progress id="bar" max="100" value="0"></progress><button class="go" id="hold" style="padding:22px">HOLD STILL</button><p class="msg" id="msg" role="status"></p>`);
+ say('The radiographer steps behind a protective screen. '+c.breath+' Press and hold the button. The dose for this scan is '+c.dose+'.');
+ const b=$('#hold'),mine=token;let start=0,raf,done=false;
+ function tick(){if(mine!==token)return;const p=Math.min(100,(performance.now()-start)/30);$('#bar').value=p;if(p>=100)finish(true);else raf=requestAnimationFrame(tick)}
+ function down(){if(done||start)return;start=performance.now();beep(520,.12);tick()}
+ function up(){if(done||!start)return;cancelAnimationFrame(raf);finish(false)}
+ function finish(good){done=true;blur=good?0:5;if(good)score+=20;g.fillStyle='rgba(190,245,255,.8)';g.fillRect(0,0,400,500);beep(880,.5);b.disabled=true;
+  $('#msg').textContent=good?'Perfect. Exposure complete.':'You moved too soon. The image may be blurred.';
+  setTimeout(()=>{if(mine===token)report()},1100)}
+ b.onpointerdown=e=>{b.setPointerCapture(e.pointerId);down()};b.onpointerup=b.onpointercancel=up;
+ b.onkeydown=e=>{if(e.key===' '||e.key==='Enter'){e.preventDefault();down()}};b.onkeyup=e=>{if(e.key===' '||e.key==='Enter')up()};b.oncontextmenu=e=>e.preventDefault()}
+let tries=0,solved=false;
+function report(){setStep(4);tries=0;solved=false;film();
+ const left=CASES[part].items.some((it,i)=>it[1]&&!removed.has(i));
+ const problem=blur?'The picture is blurred because you moved.':left?'Bright metal shapes are on the picture because something was not removed.':'';
+ html(`<h2>Your X-ray is ready</h2><p>Dense bone looks white, soft tissue looks grey and air looks black. <b>Tap the problem area</b> on the image.</p>
+ ${problem?`<p class="msg" style="color:var(--bad)">${problem}</p><div class="row"><button id="retake">Retake the X-ray</button></div><p class="note">A repeat means extra radiation, so hospitals try to get it right the first time.</p>`:''}
+ <p class="msg" id="msg" role="status"></p><div class="row"><button id="show">Show me</button><button class="go" id="next" disabled>Learn X-ray uses</button></div>`);
+ say('Here is your X-ray. Bones are dense, so they absorb more rays and look white. Air in the lungs lets rays pass and looks black. Can you find the problem? '+problem);
+ if(problem)$('#retake').onclick=()=>{score=Math.max(0,score-20-(blur?0:20)-5);removed=new Set(CASES[part].items.map((it,i)=>it[1]?i:-1));blur=0;position()};
+ $('#show').onclick=()=>reveal(0);$('#next').onclick=uses}
+function reveal(points){if(solved)return;solved=true;score+=points;film(true);const f=CASES[part].finding;$('#msg').textContent=f;$('#next').disabled=false;$('#show').disabled=true;say((points?'Well spotted. ':'Here it is. ')+f)}
+function guess([x,y]){if(solved||!$('#msg'))return;const s=CASES[part].spot;
+ if(Math.hypot(x-s[0]-off.x*.8,y-s[1]-off.y*.8)<=s[2]+8)reveal(Math.max(10,30-tries*10));else{tries++;beep(180,.2);$('#msg').textContent='Not there. Look again.'}}
+const USES=[['Broken bones','Finding fractures and joint problems.'],['Chest','Checking for pneumonia, tuberculosis and heart size.'],['Teeth','Spotting cavities and problems under the gums.'],['Mammography','Low-dose X-rays that look for breast cancer.'],['CT scan','Many X-ray views combined by a computer into slices of the body.'],['Cancer treatment','High-energy X-rays aimed to destroy cancer cells.'],['Airport security','Seeing inside bags without opening them.'],['Industry and science','Finding cracks in welds and studying the structure of crystals.']];
+function uses(){setStep(5);room('Visit complete');
+ html(`<h2>Where are X-rays used?</h2><p>Tap each card to hear about it.</p>
+ <div class="grid">${USES.map((u,i)=>`<button data-u="${i}" aria-pressed="false">${u[0]}</button>`).join('')}</div>
+ <p class="msg" id="msg" role="status"></p><div class="row"><button class="go" id="next">Take the quiz</button></div>`);
+ say('X-rays were discovered by Wilhelm Roentgen in 1895. Tap each card to learn how we use them today.');
+ panel.querySelectorAll('[data-u]').forEach(b=>b.onclick=()=>{b.setAttribute('aria-pressed',true);const u=USES[b.dataset.u];$('#msg').textContent=u[1];say(u[0]+'. '+u[1])});
+ $('#next').onclick=()=>quiz(0)}
+const QUIZ=[['Which looks whitest on an X-ray?',['Air','Metal','Muscle'],1],['Why remove jewellery first?',['It can hide parts of the image','It might get warm','It makes the scan slower'],0],['Which of these does NOT use X-rays?',['CT scan','Ultrasound','Mammography'],1]];
+function quiz(n){setStep(5);const q=QUIZ[n];room('Quick quiz');
+ html(`<h2>Question ${n+1} of ${QUIZ.length}</h2><p>${q[0]}</p><div class="grid">${q[1].map((a,i)=>`<button data-q="${i}">${a}</button>`).join('')}</div>
+ <p class="msg" id="msg" role="status"></p><div class="row"><button class="go" id="next" disabled>Continue</button></div>`);
+ say(q[0]);
+ panel.querySelectorAll('[data-q]').forEach(b=>b.onclick=()=>{const ok=+b.dataset.q===q[2];if(ok)score+=10;
+  panel.querySelectorAll('[data-q]').forEach(x=>x.disabled=true);const m=ok?'Correct!':'The answer is: '+q[1][q[2]]+'.';$('#msg').textContent=m;say(m);$('#next').disabled=false});
+ $('#next').onclick=()=>n+1<QUIZ.length?quiz(n+1):end()}
+/* max: 30 prep + 20 position + 20 scan + 30 find + 30 quiz */
+function end(){film(true);const stars=score>=115?3:score>=80?2:1;
+ html(`<h2>Visit complete ${'★'.repeat(stars)}${'☆'.repeat(3-stars)}</h2><p>Your score: <b>${score}</b> out of 130.</p><div class="row"><button class="go" id="next">Play another case</button></div>`);
+ say('Well done. Your visit is complete. Your score is '+score+' out of 130.');$('#next').onclick=reception}
+reception();
+</script>
